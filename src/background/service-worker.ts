@@ -190,18 +190,26 @@ async function handleContentMessage(msg: ContentToBackgroundMessage, sender: chr
         chrome.action.setBadgeText({ text: "●", tabId: sender.tab.id });
         chrome.action.setBadgeBackgroundColor({ color: "#4CAF50", tabId: sender.tab.id });
 
-        // If bridge is authenticated, search for matching credentials
-        if (bridgeClient.authenticated && msg.payload.url) {
+        // If bridge is authenticated, search for matching credentials.
+        // SV-M2: prefer the privileged sender.tab.url when available (requires
+        // the "tabs" permission; otherwise falls back to the content script's
+        // genuine window.location, which a page cannot forge), and only autofill
+        // on secure https origins.
+        const pageUrl = sender.tab?.url ?? msg.payload.url;
+        if (bridgeClient.authenticated && pageUrl) {
           try {
-            const hostname = new URL(msg.payload.url).hostname.replace("www.", "");
-            const results = await bridgeClient.search(hostname);
-            if (results.length > 0) {
-              // Get full credentials for the best match and autofill
-              const creds = await bridgeClient.getCredentials(results[0].feuille_id);
-              chrome.tabs.sendMessage(sender.tab.id!, {
-                type: "AUTOFILL",
-                payload: { username: creds.username, password: creds.password },
-              });
+            const parsed = new URL(pageUrl);
+            if (parsed.protocol === "https:") {
+              const hostname = parsed.hostname.replace(/^www\./, "");
+              const results = await bridgeClient.search(hostname);
+              if (results.length > 0) {
+                // Get full credentials for the best match and autofill
+                const creds = await bridgeClient.getCredentials(results[0].feuille_id);
+                chrome.tabs.sendMessage(sender.tab.id!, {
+                  type: "AUTOFILL",
+                  payload: { username: creds.username, password: creds.password },
+                });
+              }
             }
           } catch {
             // Bridge not available or app locked — ignore
