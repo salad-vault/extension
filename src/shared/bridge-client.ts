@@ -49,9 +49,13 @@ class BridgeClient {
   get connected() { return this._connected; }
   get authenticated() { return this._authenticated; }
 
-  /** Load stored token from chrome.storage.local */
+  /** Load stored token from chrome.storage.session (SV-M11) */
   async init() {
-    const data = await chrome.storage.local.get("bridge_token");
+    // SV-M11: the bridge token grants access to the desktop's decrypted vault.
+    // Keep it in session storage (in-memory, cleared when the browser closes)
+    // rather than local storage, so a stolen on-disk profile does not yield
+    // persistent access. Trade-off: re-pairing is required after a browser restart.
+    const data = await chrome.storage.session.get("bridge_token");
     if (data.bridge_token) {
       this.token = data.bridge_token as string;
     }
@@ -164,8 +168,8 @@ class BridgeClient {
     const token = data.token as string;
     this.token = token;
     this._authenticated = true;
-    // Persist token
-    await chrome.storage.local.set({ bridge_token: token });
+    // Persist token (SV-M11: session storage, not local — see init()).
+    await chrome.storage.session.set({ bridge_token: token });
     return token;
   }
 
