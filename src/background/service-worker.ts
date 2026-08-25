@@ -26,20 +26,57 @@ import { bridgeClient } from "../shared/bridge-client";
 
 // ── Message routing ──
 
+/** SV-M13: a message must originate from this extension's own components. */
+function isOwnSender(sender: chrome.runtime.MessageSender): boolean {
+  return sender.id === chrome.runtime.id;
+}
+
+/** Extension pages (popup, offscreen) have no `tab`; content scripts do. */
+function isExtensionPage(sender: chrome.runtime.MessageSender): boolean {
+  return sender.tab === undefined;
+}
+
+/** SV-M12: does a credential's stored URL belong to the page host being filled? */
+function credentialMatchesHost(credUrl: string, pageHost: string): boolean {
+  try {
+    const credHost = new URL(credUrl).hostname.replace(/^www\./, "");
+    return credHost === pageHost || pageHost.endsWith(`.${credHost}`);
+  } catch {
+    return false;
+  }
+}
+
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
-  // Check for offscreen responses first
-  if (msg.type === "RESULT" || msg.type === "ERROR") {
-    handleOffscreenResponse(msg as OffscreenResponse);
+  // SV-M13: reject anything not originating from this extension (defends
+  // against a future externally_connectable or another extension messaging us).
+  if (!isOwnSender(sender)) {
     return false;
   }
 
-  // Content script messages
+  // Offscreen crypto responses MUST come from an extension page (the offscreen
+  // document), never a content script — otherwise a content script could spoof
+  // RESULT/ERROR and poison pending crypto calls (e.g. the master key).
+  if (msg.type === "RESULT" || msg.type === "ERROR") {
+    if (isExtensionPage(sender)) {
+      handleOffscreenResponse(msg as OffscreenResponse);
+    }
+    return false;
+  }
+
+  // Content-script messages (focus / blur / submit) legitimately come from
+  // content scripts (which have a tab).
   if (msg.type === "CREDENTIALS_SUBMITTED" || msg.type === "PASSWORD_FIELD_FOCUSED" || msg.type === "PASSWORD_FIELD_BLURRED") {
     handleContentMessage(msg as ContentToBackgroundMessage, sender);
     return false;
   }
 
-  // Popup / background messages
+  // SV-M13: privileged popup/background messages (UNLOCK, BRIDGE_GET_CREDENTIALS,
+  // SEARCH, …) must originate from an extension page, never a content script
+  // running inside a web page.
+  if (!isExtensionPage(sender)) {
+    return false;
+  }
+
   handleBackgroundMessage(msg as BackgroundMessage)
     .then(sendResponse)
     .catch((err) => sendResponse({ ok: false, error: err.message }));
@@ -190,18 +227,30 @@ async function handleContentMessage(msg: ContentToBackgroundMessage, sender: chr
         chrome.action.setBadgeText({ text: "●", tabId: sender.tab.id });
         chrome.action.setBadgeBackgroundColor({ color: "#4CAF50", tabId: sender.tab.id });
 
-        // If bridge is authenticated, search for matching credentials
-        if (bridgeClient.authenticated && msg.payload.url) {
+        // If bridge is authenticated, search for matching credentials.
+        // SV-M2: prefer the privileged sender.tab.url when available (requires
+        // the "tabs" permission; otherwise falls back to the content script's
+        // genuine window.location, which a page cannot forge), and only autofill
+        // on secure https origins.
+        const pageUrl = sender.tab?.url ?? msg.payload.url;
+        if (bridgeClient.authenticated && pageUrl) {
           try {
-            const hostname = new URL(msg.payload.url).hostname.replace("www.", "");
-            const results = await bridgeClient.search(hostname);
-            if (results.length > 0) {
-              // Get full credentials for the best match and autofill
-              const creds = await bridgeClient.getCredentials(results[0].feuille_id);
-              chrome.tabs.sendMessage(sender.tab.id!, {
-                type: "AUTOFILL",
-                payload: { username: creds.username, password: creds.password },
-              });
+            const parsed = new URL(pageUrl);
+            if (parsed.protocol === "https:") {
+              const hostname = parsed.hostname.replace(/^www\./, "");
+              const results = await bridgeClient.search(hostname);
+              if (results.length > 0) {
+                // Get full credentials for the best match and autofill
+                const creds = await bridgeClient.getCredentials(results[0].feuille_id);
+                // SV-M12: only autofill if the credential's stored URL actually
+                // matches this page's host (defends against mismatched targets).
+                if (credentialMatchesHost(creds.url, hostname)) {
+                  chrome.tabs.sendMessage(sender.tab.id!, {
+                    type: "AUTOFILL",
+                    payload: { username: creds.username, password: creds.password },
+                  });
+                }
+              }
             }
           } catch {
             // Bridge not available or app locked — ignore
