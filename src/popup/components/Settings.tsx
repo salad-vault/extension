@@ -47,10 +47,14 @@ export function Settings() {
   }
 
   async function handlePairBridge() {
-    if (!pairingCode || pairingCode.length !== 6) {
-      setPairingMsg("Entrez le code à 6 chiffres affiché dans l'app desktop");
+    // The desktop app generates an 8-character code (SV-H1); accept it
+    // case-insensitively and ignore stray spaces/dashes.
+    const code = pairingCode.replace(/[\s-]/g, "").toUpperCase();
+    if (code.length !== 8) {
+      setPairingMsg("Entrez le code à 8 caractères affiché dans l'app desktop");
       return;
     }
+    setPairingCode(code);
     setPairingLoading(true);
     setPairingMsg("");
     try {
@@ -98,8 +102,10 @@ export function Settings() {
               <input
                 class="input"
                 type="text"
-                maxLength={6}
-                placeholder="000000"
+                maxLength={9}
+                placeholder="XXXXXXXX"
+                autoCapitalize="characters"
+                spellcheck={false}
                 value={pairingCode}
                 onInput={(e) => setPairingCode((e.target as HTMLInputElement).value)}
               />
@@ -120,13 +126,19 @@ export function Settings() {
 
       {/* Existing settings */}
       <div class="form-row">
-        <label>URL de l'API</label>
+        <label>URL de votre serveur SaladVault</label>
         <input
           class="input"
           type="url"
+          placeholder="https://vault.mon-domaine.fr"
           value={apiUrl}
           onInput={(e) => setApiUrl((e.target as HTMLInputElement).value)}
         />
+        <p class="hint">
+          Optionnel : SaladVault n'a pas de serveur officiel. Indiquez votre propre serveur
+          auto-hébergé (voir SELF_HOSTING.md du dépôt api). L'appairage avec l'app desktop
+          ci-dessus fonctionne sans serveur.
+        </p>
       </div>
 
       <div class="form-row">

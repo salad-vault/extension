@@ -1,5 +1,10 @@
-/** Default API base URL — user can override in extension settings */
-export const DEFAULT_API_URL = "https://api.saladvault.com";
+/**
+ * Default API base URL. SaladVault has no official server: the user enters the
+ * URL of their own self-hosted instance in the extension settings. Left empty
+ * on purpose — API calls fail with a clear message until it is configured.
+ * (Pairing with the desktop app through the local bridge needs no server.)
+ */
+export const DEFAULT_API_URL = "";
 
 /** chrome.storage keys */
 export const STORAGE_KEYS = {

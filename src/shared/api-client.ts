@@ -6,15 +6,32 @@
 import type {
   AuthResponse,
   MfaLoginChallengeResponse,
-  SubscriptionStatusResponse,
   SyncStatusResponse,
   SyncVaultResponse,
 } from "./types";
 import { DEFAULT_API_URL, STORAGE_KEYS } from "./constants";
 
+/**
+ * Base URL of the user's own (self-hosted) SaladVault server. There is no
+ * official server, so an unset URL is an explicit error rather than a
+ * silent request to a relative path.
+ */
 async function getApiUrl(): Promise<string> {
-  const result = await chrome.storage.local.get(STORAGE_KEYS.API_URL);
-  return (result[STORAGE_KEYS.API_URL] as string) || DEFAULT_API_URL;
+  // The Settings screen persists the URL inside the `settings` object
+  // (storage.saveSettings); the bare `api_url` key is a legacy fallback.
+  const result = await chrome.storage.local.get([STORAGE_KEYS.SETTINGS, STORAGE_KEYS.API_URL]);
+  const settings = result[STORAGE_KEYS.SETTINGS] as { api_url?: string } | undefined;
+  const url = (
+    settings?.api_url ||
+    (result[STORAGE_KEYS.API_URL] as string) ||
+    DEFAULT_API_URL
+  ).trim();
+  if (!url) {
+    throw new Error(
+      "Aucun serveur configuré. Indiquez l'URL de votre serveur SaladVault dans les paramètres."
+    );
+  }
+  return url.replace(/\/+$/, "");
 }
 
 async function getTokens(): Promise<{ access: string; refresh: string }> {
@@ -183,16 +200,6 @@ export async function getSalt(blindId: string): Promise<string> {
   }
   const data = await response.json();
   return data.salt;
-}
-
-// ── Subscription ──
-
-export async function getSubscriptionStatus(): Promise<SubscriptionStatusResponse> {
-  const response = await authFetch("/subscription/status");
-  if (!response.ok) {
-    throw new Error(`Erreur abonnement: ${response.status}`);
-  }
-  return response.json();
 }
 
 // ── Connection check ──

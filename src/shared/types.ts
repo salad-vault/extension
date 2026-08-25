@@ -84,13 +84,6 @@ export interface SyncStatusResponse {
   updated_at: string;
 }
 
-export interface SubscriptionStatusResponse {
-  plan: string;
-  status: string;
-  trial_end: string | null;
-  current_period_end: string | null;
-}
-
 // ── Extension settings ──
 
 export interface ExtensionSettings {
